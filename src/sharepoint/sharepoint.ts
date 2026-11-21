@@ -26,24 +26,38 @@ type Retrievable_Metadata_Table = Record<string, Retrievable_Metadata>;
 
 const SECTIONTOAREA: Record<string, string> = {
     "1ª Secção": "Área Cível",
+    "1.ª Secção": "Área Cível",
     "2ª Secção": "Área Cível",
+    "2.ª Secção": "Área Cível",
     "3ª Secção": "Área Criminal",
+    "3.ª Secção": "Área Criminal",
     "4ª Secção": "Área Social",
+    "4.ª Secção": "Área Social",
     "5ª Secção": "Área Criminal",
+    "5.ª Secção": "Área Criminal",
     "6ª Secção": "Área Cível",
+    "6.ª Secção": "Área Cível",
     "7ª Secção": "Área Cível",
+    "7.ª Secção": "Área Cível",
     Contencioso: "Contencioso",
     Cnflitos: "Conflitos"
 };
 
 const SECTIONTOSECTION: Record<string, string> = {
-    "1ª Secção": "1ª Secção (Cível)",
-    "2ª Secção": "2ª Secção (Cível)",
-    "3ª Secção": "3ª Secção (Criminal)",
-    "4ª Secção": "4ª Secção (Social)",
-    "5ª Secção": "5ª Secção (Criminal)",
-    "6ª Secção": "6ª Secção (Cível)",
-    "7ª Secção": "7ª Secção (Cível)",
+    "1ª Secção": "1.ª Secção (Cível)",
+    "1.ª Secção": "1.ª Secção (Cível)",
+    "2ª Secção": "2.ª Secção (Cível)",
+    "2.ª Secção": "2.ª Secção (Cível)",
+    "3ª Secção": "3.ª Secção (Criminal)",
+    "3.ª Secção": "3.ª Secção (Criminal)",
+    "4ª Secção": "4.ª Secção (Social)",
+    "4.ª Secção": "4.ª Secção (Social)",
+    "5ª Secção": "5.ª Secção (Criminal)",
+    "5.ª Secção": "5.ª Secção (Criminal)",
+    "6ª Secção": "6.ª Secção (Cível)",
+    "6.ª Secção": "6.ª Secção (Cível)",
+    "7ª Secção": "7.ª Secção (Cível)",
+    "7.ª Secção": "7.ª Secção (Cível)",
     Contencioso: "Contencioso",
     Cnflitos: "Conflitos"
 };
@@ -502,6 +516,18 @@ function getDateAreaSection(sharepoint_metadata: Sharepoint_Metadata): Date_Area
             section = SECTIONTOSECTION[key];
             area = SECTIONTOAREA[key];
             break;
+        }
+    }
+    if (!section) {
+        const secMatch = lower.match(/\b([1-7])\s*(?:\.?[ºªa]|ª)?\s*(?:se[cç][aã]o)?\b/i);
+        if (secMatch) {
+            const num = secMatch[1];
+            const secKey = `${num}ª Secção`;
+            section = SECTIONTOSECTION[secKey];
+            area = SECTIONTOAREA[secKey];
+        } else if (lower.includes("contencioso")) {
+            section = "Contencioso";
+            area = "Contencioso";
         }
     }
     if (!(file_date && area && section)) {
