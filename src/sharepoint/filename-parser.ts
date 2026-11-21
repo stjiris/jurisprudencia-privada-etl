@@ -111,25 +111,40 @@ function parsePatternA(basename: string): ParsedFilename | null {
     return { nrProcesso, tipoDocumento, hasEmbeddedSumario: hasAcordao && hasSumario, hasEmbeddedDescritores: false };
 }
 
+export function normalizeProcessNumber(nr: string): string {
+    const trimmed = (nr || "").trim();
+    // Convert first hyphen/underscore between sequential number and 2-digit year (e.g. "1469-18.2..." or "1469_18.2...") to official slash "/"
+    return trimmed.replace(/^(\d+)[\-_](\d{2}\.\d)/, "$1/$2");
+}
+
 export function parseFilename(filename: string): ParsedFilename {
     const basename = path.basename(filename, path.extname(filename));
 
     // Pattern B: " - " separator (check first — most specific delimiter)
     const resultB = parsePatternB(basename);
-    if (resultB) return resultB;
+    if (resultB) {
+        resultB.nrProcesso = normalizeProcessNumber(resultB.nrProcesso);
+        return resultB;
+    }
 
     // Pattern C: "+" separator
     const resultC = parsePatternC(basename);
-    if (resultC) return resultC;
+    if (resultC) {
+        resultC.nrProcesso = normalizeProcessNumber(resultC.nrProcesso);
+        return resultC;
+    }
 
     // Pattern A: "_" separator with keyword detection
     const resultA = parsePatternA(basename);
-    if (resultA) return resultA;
+    if (resultA) {
+        resultA.nrProcesso = normalizeProcessNumber(resultA.nrProcesso);
+        return resultA;
+    }
 
     // Fallback: entire basename is the process number
-    return { nrProcesso: basename, tipoDocumento: "acordao", hasEmbeddedSumario: false, hasEmbeddedDescritores: false };
+    return { nrProcesso: normalizeProcessNumber(basename), tipoDocumento: "acordao", hasEmbeddedSumario: false, hasEmbeddedDescritores: false };
 }
 
 export function extractProcessNumber(filename: string): string {
-    return parseFilename(filename).nrProcesso;
+    return normalizeProcessNumber(parseFilename(filename).nrProcesso);
 }
