@@ -18,7 +18,19 @@ const tenantId = envOrFail("TENANT_ID");
 const clientId = envOrFail("CLIENT_ID");
 const clientSecret = envOrFail("CLIENT_SECRET");
 const site_id = envOrFail("SITE_ID");
-const drive_names = process.env["DRIVES"] || ["Anonimização"];
+function parseDrivesEnv(raw?: string): string[] {
+    if (!raw) return ["Anonimização"];
+    try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.map(String);
+    } catch {
+        // Fallback: comma-separated string
+        return raw.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+    return ["Anonimização"];
+}
+
+const drive_names: string[] = parseDrivesEnv(process.env["DRIVES"]);
 const pythonScriptPath = "src/sharepoint/pdf_parser.py";
 const client = Client.initWithMiddleware({ authProvider: new TokenCredentialAuthenticationProvider(new ClientSecretCredential(tenantId, clientId, clientSecret), { scopes: ["https://graph.microsoft.com/.default"] }) });
 
@@ -40,7 +52,10 @@ const SECTIONTOAREA: Record<string, string> = {
     "7ª Secção": "Área Cível",
     "7.ª Secção": "Área Cível",
     Contencioso: "Contencioso",
-    Cnflitos: "Conflitos"
+    Conflitos: "Conflitos",
+    Cnflitos: "Conflitos",
+    "Formação": "Formação",
+    Formacao: "Formação"
 };
 
 const SECTIONTOSECTION: Record<string, string> = {
@@ -59,7 +74,10 @@ const SECTIONTOSECTION: Record<string, string> = {
     "7ª Secção": "7.ª Secção (Cível)",
     "7.ª Secção": "7.ª Secção (Cível)",
     Contencioso: "Contencioso",
-    Cnflitos: "Conflitos"
+    Conflitos: "Conflitos",
+    Cnflitos: "Conflitos",
+    "Formação": "Formação",
+    Formacao: "Formação"
 };
 
 type ComplementaryCheck = { type: 'merged'; existingDoc: JurisprudenciaDocument; isSumario: boolean } | { type: 'skip' } | { type: 'none' };
@@ -231,12 +249,35 @@ async function isAlreadyIntroduced(processNumber: string, data: string, isSumari
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
     return Promise.race([
         promise,
-        new Promise<T>((_, reject) =>
-            setTimeout(() => reject(new Error(`Timeout after ${ms}ms: ${label}`)), ms)
-        )
-    ]);
+        new Promise<T>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Timeout after ${ms}ms: ${label}`)), ms);
+        })
+    ]).finally(() => {
+        if (timer) clearTimeout(timer);
+    });
+}
+
+async function fetchDeltaPageWithRetry(normalizedPath: string, retries = 3): Promise<any> {
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= retries; attempt++) {
+        try {
+            return await withTimeout(
+                client.api(normalizedPath).get(),
+                60_000,
+                `delta page ${normalizedPath} (attempt ${attempt}/${retries})`
+            );
+        } catch (err) {
+            lastErr = err;
+            console.warn(`[sharepoint] Delta page attempt ${attempt}/${retries} failed:`, err instanceof Error ? err.message : err);
+            if (attempt < retries) {
+                await new Promise((r) => setTimeout(r, attempt * 2000));
+            }
+        }
+    }
+    throw lastErr;
 }
 
 async function getDrivesIdNames(): Promise<Record<string, string>> {
@@ -429,11 +470,21 @@ async function updateDrive(drive_name: string, drive_id: string, lastUpdate: Fil
     console.log(drive_name);
     let update: FilesystemUpdate = { updateSource: "STJ (Sharepoint)", date_start: new Date(), file_errors: [] };
 
-    process.once("SIGINT", () => {
-        terminateUpdate(update, `Update terminated by user.`, "STJ (Sharepoint)").then(() => process.exit(0));
-    });
+    const handleSignal = (sig: string) => {
+        terminateUpdate(update, `Update terminated by ${sig}.`, "STJ (Sharepoint)").then(() => process.exit(0));
+    };
+    process.once("SIGINT", () => handleSignal("SIGINT"));
+    process.once("SIGTERM", () => handleSignal("SIGTERM"));
 
-    let next = lastUpdate.next_link || lastUpdate.delta_link || `/sites/${encodeURIComponent(site_id)}/drives/${encodeURIComponent(drive_id)}/root/delta`;
+    // Only reuse a saved cursor if it belongs to this specific drive_id;
+    // otherwise start a fresh delta for this drive so drives never overwrite each other.
+    const savedCursor = lastUpdate.next_link || lastUpdate.delta_link;
+    const cursorMatchesDrive = Boolean(
+        savedCursor && (savedCursor.includes(drive_id) || savedCursor.includes(encodeURIComponent(drive_id)))
+    );
+    let next = cursorMatchesDrive
+        ? savedCursor!
+        : `/sites/${encodeURIComponent(site_id)}/drives/${encodeURIComponent(drive_id)}/root/delta`;
     let i = 0;
 
     // Shared table cache across all pages — avoids re-fetching the same table PDF
@@ -443,11 +494,7 @@ async function updateDrive(drive_name: string, drive_id: string, lastUpdate: Fil
 
     while (next) {
         const normalized = normalizeGraphUrlToPath(next);
-        const page_of_documents = await withTimeout(
-            client.api(normalized).get(),
-            60_000,
-            `delta page ${normalized}`
-        );
+        const page_of_documents = await fetchDeltaPageWithRetry(normalized);
 
         update.delta_link = page_of_documents["@odata.deltaLink"];
         update.next_link = page_of_documents["@odata.nextLink"];
@@ -506,7 +553,8 @@ function getDateAreaSection(sharepoint_metadata: Sharepoint_Metadata): Date_Area
     if (last) {
         const day = parseInt(last[1], 10);
         const month = parseInt(last[2], 10);
-        const year = parseInt(last[3] ?? new Date().getFullYear(), 10);
+        let year = parseInt(last[3] ?? String(new Date().getFullYear()), 10);
+        if (year < 100) year += 2000;
         file_date = new Date(year, month - 1, day);
     }
 
@@ -528,6 +576,12 @@ function getDateAreaSection(sharepoint_metadata: Sharepoint_Metadata): Date_Area
         } else if (lower.includes("contencioso")) {
             section = "Contencioso";
             area = "Contencioso";
+        } else if (lower.includes("conflitos") || lower.includes("cnflitos")) {
+            section = "Conflitos";
+            area = "Conflitos";
+        } else if (lower.includes("formação") || lower.includes("formacao")) {
+            section = "Formação";
+            area = "Formação";
         }
     }
     if (!(file_date && area && section)) {
@@ -695,7 +749,7 @@ function readSharepoint_Metadata(drive_item: any, drive_name: string, drive_id: 
     const sharepoint_path = drive_item.parentReference.path + "/" + drive_item.name;
     const sharepoint_path_rel = generateRelPath(sharepoint_path, drive_id, drive_name);
     const sharepoint_url = drive_item.webUrl;
-    const xor_hash: string | undefined = drive_item.file.hashes.quickXorHash;
+    const xor_hash: string | undefined = drive_item.file?.hashes?.quickXorHash;
     const extensions: Supported_Content_Extensions[] = [getSupportedExtension(drive_item.name)];
 
     return {

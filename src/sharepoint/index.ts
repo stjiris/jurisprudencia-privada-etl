@@ -28,7 +28,10 @@ async function main() {
         console.log(`${JurisprudenciaVersion} not found yet — skipping this run, will retry next cron.`);
         return;
     }
-    updateDrives();
+    await updateDrives();
 }
 
-main().catch((e) => console.error(e));
+main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+});
